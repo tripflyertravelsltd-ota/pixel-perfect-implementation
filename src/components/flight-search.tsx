@@ -7,6 +7,7 @@ type TripType = "round-trip" | "one-way";
 
 export function FlightSearch() {
   const navigate = useNavigate();
+  
 
   const [tripType, setTripType] = useState<TripType>("round-trip");
   const [from, setFrom] = useState("DAC");
@@ -17,6 +18,8 @@ export function FlightSearch() {
   const [children, setChildren] = useState(0);
   const [cabin, setCabin] = useState("Economy");
   const [error, setError] = useState("");
+
+  const [childrenAges, setChildrenAges] = useState<number[]>([]);
 
   const swapAirports = () => {
     setFrom(to);
@@ -61,6 +64,7 @@ export function FlightSearch() {
         returnDate: tripType === "round-trip" ? returnDate : undefined,
         adults,
         children,
+        childrenAges,
         cabin,
       },
     });
@@ -205,7 +209,13 @@ export function FlightSearch() {
               Children
               <select
                 value={children}
-                onChange={(e) => setChildren(Number(e.target.value))}
+                onChange={(e) => {
+                  const count = Number(e.target.value);
+                  setChildren(count);
+                  setChildrenAges((current) =>
+                    Array.from({ length: count }, (_, index) => current[index] ?? 5),
+                  );
+                }}
                 className="rounded-lg border border-input bg-background px-2 py-1"
               >
                 {[0, 1, 2, 3, 4, 5, 6].map((n) => (
@@ -232,6 +242,34 @@ export function FlightSearch() {
           </select>
         </div>
       </div>
+      {children > 0 && (
+        <div className="mt-4 rounded-xl border border-input p-3">
+          <p className="text-xs font-medium text-muted-foreground">CHILDREN'S AGES</p>
+          <div className="mt-3 grid gap-3 sm:grid-cols-3">
+            {childrenAges.map((age, index) => (
+              <label key={index} className="flex items-center justify-between gap-3 text-sm">
+                Child {index + 1}
+                <select
+                  value={age}
+                  onChange={(e) => {
+                    const nextAge = Number(e.target.value);
+                    setChildrenAges((current) =>
+                      current.map((value, i) => (i === index ? nextAge : value)),
+                    );
+                  }}
+                  className="rounded-lg border border-input bg-background px-3 py-2"
+                >
+                  {Array.from({ length: 10 }, (_, i) => i + 2).map((value) => (
+                    <option key={value} value={value}>
+                      {value} years
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ))}
+          </div>
+        </div>
+      )}
 
       {error && (
         <p role="alert" className="mt-3 text-sm text-error">

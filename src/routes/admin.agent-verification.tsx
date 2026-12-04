@@ -155,7 +155,7 @@ return (
           {start}–{end} of {visible.length} agents
         </span>
 
-        <div className="flex items-center gap-2 rounded-lg border border-[#F1D5C6] bg-gradient-to-r from-[#FFF1E8] to-[#FFF9ED] px-3 py-1.5">
+        <div className="flex items-center gap-2 rounded-lg border border-[#F1D5C6] bg-gradient-to-r from-[#FFF1E8] to-[#FFFFFF] px-3 py-1.5">
           <span className="text-[10px] font-semibold text-[#9B6A55]">
             Rows
           </span>
@@ -234,7 +234,7 @@ return (
                 onClick={() => setSelected(item.id)}
                 className={`w-full rounded-2xl border p-4 text-left transition-all ${
                   agent?.id === item.id
-                    ? "border-[#F4D7C8] bg-gradient-to-r from-[#FFF] via-[#FFF7F0] to-[#c0b091] shadow-sm"
+                    ? "border-[#F4D7C8] bg-gradient-to-r from-[#FFF] via-[#FFF7F0] to-[#fffff] shadow-sm"
                     : "border-border bg-surface hover:border-[#F1D5C6] hover:bg-[#FFFAF7]"
                 }`}
               >

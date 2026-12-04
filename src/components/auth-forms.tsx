@@ -1,5 +1,5 @@
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Eye, EyeOff } from "lucide-react";
 import { z } from "zod";
 import { Logo } from "@/components/brand";
@@ -7,6 +7,7 @@ import { Spinner } from "@/components/panel";
 import { startDevPreview, startClerkSession, useSession, type Role } from "@/lib/auth";
 import { useAuth, useSignUp, useSignIn, useUser } from "@clerk/tanstack-react-start";
 import { usersApi } from "@/lib/api/users";
+import { ApiError } from "@/lib/api/client";
 
 export function AuthLayout({ children }: { children: ReactNode }) {
   return (
@@ -95,11 +96,12 @@ function DevPreviewBox({ onStart, label }: { onStart: () => void; label: string 
   );
 }
 
-function useRedirectAuthenticatedUser(enabled = true) {
+function useRedirectAuthenticatedUser(enabled = true, expectedRole?: Role) {
   const navigate = useNavigate();
   const { isLoaded, isSignedIn } = useAuth();
   const { isLoaded: userLoaded, user } = useUser();
   const previewSession = useSession();
+  const syncingUserId = useRef<string | null>(null);
 
   useEffect(() => {
     if (!enabled || !isLoaded) return;
@@ -108,9 +110,97 @@ function useRedirectAuthenticatedUser(enabled = true) {
 
     async function syncAuthenticatedUser() {
       if (!isSignedIn || !userLoaded || !user) return;
+      console.log("AGENT RECOVERY DEBUG", {
+        clerkUserId: user.id,
+        accountType: user.unsafeMetadata?.["accountType"],
+        role: user.publicMetadata?.["role"],
+        signedIn: isSignedIn,
+        userLoaded,
+      });
+
+      // Prevent duplicate requests, including React Strict Mode effect reruns.
+      if (syncingUserId.current === user.id) return;
+      syncingUserId.current = user.id;
 
       try {
-        const me = await usersApi.getMe();
+        let me;
+
+        try {
+          me = await usersApi.getMe();
+        } catch (error) {
+          // Restore only missing local profiles belonging to verified Clerk agents.
+          if (!(error instanceof ApiError) || error.status !== 404) {
+            throw error;
+          }
+
+          if (user.unsafeMetadata?.["accountType"] !== "agent") {
+            throw error;
+          }
+
+          const primaryEmail = user.primaryEmailAddress;
+
+          if (!primaryEmail || primaryEmail.verification?.status !== "verified") {
+            throw new Error("Your primary email must be verified before account recovery.");
+          }
+
+          const firstName = user.firstName?.trim() ?? "";
+          const lastName = user.lastName?.trim() ?? "";
+
+          if (firstName.length < 2 || lastName.length < 2) {
+            throw new Error(
+              "Your Clerk profile needs a first and last name (at least 2 characters each). Please contact support.",
+            );
+          }
+
+          await usersApi.startAgentRegistration({
+            firstName,
+            lastName,
+            email: primaryEmail.emailAddress,
+            ...(user.phoneNumbers[0]?.phoneNumber
+              ? { phone: user.phoneNumbers[0].phoneNumber }
+              : {}),
+          });
+
+          // Confirm that the backend profile now exists.
+          me = await usersApi.getMe();
+        }
+
+        // Recover an existing agent whose User record exists
+        // but whose AgentProfile is missing.
+        if (me.role === "AGENT" && !me.agentProfile?.id) {
+          if (user.unsafeMetadata?.["accountType"] !== "agent") {
+            throw new Error("Agent profile is missing. Please contact support.");
+          }
+
+          const primaryEmail = user.primaryEmailAddress;
+
+          if (!primaryEmail || primaryEmail.verification?.status !== "verified") {
+            throw new Error("Your primary email must be verified before account recovery.");
+          }
+
+          const firstName = user.firstName?.trim() ?? "";
+          const lastName = user.lastName?.trim() ?? "";
+
+          if (firstName.length < 2 || lastName.length < 2) {
+            throw new Error("Your Clerk profile needs a first and last name.");
+          }
+
+          await usersApi.startAgentRegistration({
+            firstName,
+            lastName,
+            email: primaryEmail.emailAddress,
+            ...(user.phoneNumbers[0]?.phoneNumber
+              ? { phone: user.phoneNumbers[0].phoneNumber }
+              : {}),
+          });
+
+          // Fetch the newly linked agent profile.
+          me = await usersApi.getMe();
+
+          if (!me.agentProfile?.id) {
+            throw new Error("Agent profile recovery did not complete. Please contact support.");
+          }
+        }
 
         if (cancelled) return;
 
@@ -123,6 +213,12 @@ function useRedirectAuthenticatedUser(enabled = true) {
         }
 
         const role: Role = me.role === "ADMIN" ? "admin" : "agent";
+
+        if (expectedRole && role !== expectedRole) {
+          throw new Error(
+            `This is not an ${expectedRole} account. Please use the correct sign-in page.`,
+          );
+        }
 
         startClerkSession({
           userId: me.clerkUserId,
@@ -137,6 +233,7 @@ function useRedirectAuthenticatedUser(enabled = true) {
           to: role === "admin" ? "/admin/dashboard" : "/agent/dashboard",
         });
       } catch (error) {
+        syncingUserId.current = null;
         console.error("Unable to synchronize authenticated user:", error);
       }
     }
@@ -152,7 +249,7 @@ function useRedirectAuthenticatedUser(enabled = true) {
     return () => {
       cancelled = true;
     };
-  }, [enabled, isLoaded, isSignedIn, userLoaded, user, previewSession, navigate]);
+  }, [enabled, isLoaded, isSignedIn, userLoaded, user, previewSession, navigate, expectedRole]);
 }
 
 export function SignInForm({ role }: { role: Role }) {
@@ -166,7 +263,7 @@ export function SignInForm({ role }: { role: Role }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useRedirectAuthenticatedUser(!busy && !awaitingVerification);
+  useRedirectAuthenticatedUser(!busy && !awaitingVerification, role);
 
   const dest = role === "agent" ? "/agent/dashboard" : "/admin/dashboard";
 
@@ -236,7 +333,10 @@ export function SignInForm({ role }: { role: Role }) {
       }
 
       await signIn.finalize();
-      const me = await usersApi.getMe();
+
+      // Let the shared authentication hook fetch or restore the local profile.
+      setVerificationCode("");
+      setAwaitingVerification(false);
       await navigate({ to: dest });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to verify the code. Please try again.");
@@ -272,7 +372,7 @@ export function SignInForm({ role }: { role: Role }) {
       await signIn.finalize();
 
       // Fetch the authenticated user's actual backend role and profile.
-      const me = await usersApi.getMe();
+      let me = await usersApi.getMe();
 
       if (me.status !== "ACTIVE") {
         throw new Error("Your account is not active. Please contact support.");
@@ -285,6 +385,30 @@ export function SignInForm({ role }: { role: Role }) {
       // The requested sign-in page must match the backend-authorized role.
       if (me.role !== role.toUpperCase()) {
         throw new Error(`This is not an ${role} account. Please use the correct sign-in page.`);
+      }
+
+      // Restore a missing business profile for an existing agent.
+      if (me.role === "AGENT" && !me.agentProfile?.id) {
+        const firstName = me.firstName?.trim() ?? "";
+        const lastName = me.lastName?.trim() ?? "";
+
+        if (!firstName || !lastName || !me.email) {
+          throw new Error("Your account information is incomplete. Please contact support.");
+        }
+
+        await usersApi.startAgentRegistration({
+          firstName,
+          lastName,
+          email: me.email,
+          ...(me.phone ? { phone: me.phone } : {}),
+        });
+
+        // Confirm that the backend created and linked the profile.
+        me = await usersApi.getMe();
+
+        if (!me.agentProfile?.id) {
+          throw new Error("Your agent profile could not be restored. Please contact support.");
+        }
       }
 
       startClerkSession({
@@ -481,7 +605,7 @@ export function RegisterForm() {
   const [awaitingVerification, setAwaitingVerification] = useState(false);
   const [verificationCode, setVerificationCode] = useState("");
 
-  useRedirectAuthenticatedUser(!busy && !awaitingVerification);
+  useRedirectAuthenticatedUser(!busy && !awaitingVerification, "agent");
 
   const up = (k: keyof typeof f) => (v: string) => setF((previous) => ({ ...previous, [k]: v }));
 

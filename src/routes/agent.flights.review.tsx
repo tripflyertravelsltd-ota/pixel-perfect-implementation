@@ -12,6 +12,9 @@ import {
   AlertCircle,
 } from "lucide-react";
 import { PageHeader, Card } from "@/components/panel";
+import { getFlightSelection, saveFareRevalidation } from "@/lib/flights/selection-storage";
+import type { FareRevalidationResponse, StoredFlightSelection } from "@/lib/flights/types";
+import { apiRequest } from "@/lib/api/client";
 
 const searchSchema = z.object({
   from: z.string().optional(),
@@ -22,6 +25,7 @@ const searchSchema = z.object({
   returnDate: z.string().optional(),
   adults: z.coerce.number().int().min(1).optional(),
   children: z.coerce.number().int().min(0).optional(),
+  childrenAges: z.array(z.coerce.number().int().min(2).max(11)).optional(),
   cabin: z.string().optional(),
 });
 
@@ -30,68 +34,17 @@ export const Route = createFileRoute("/agent/flights/review")({
   component: FlightReview,
 });
 
-const flights = [
-  {
-    airline: "Biman Bangladesh",
-    code: "BG 347",
-    dep: "08:15",
-    arr: "11:40",
-    dur: "7h 25m",
-    bag: "35 kg",
-    price: 42500,
-    refundable: true,
-  },
-  {
-    airline: "US-Bangla Airlines",
-    code: "BS 341",
-    dep: "19:30",
-    arr: "22:50",
-    dur: "7h 20m",
-    bag: "30 kg",
-    price: 39800,
-    refundable: false,
-  },
-  {
-    airline: "Emirates",
-    code: "EK 583",
-    dep: "10:05",
-    arr: "13:25",
-    dur: "7h 20m",
-    bag: "30 kg",
-    price: 51200,
-    refundable: true,
-  },
-  {
-    airline: "flydubai",
-    code: "FZ 502",
-    dep: "23:55",
-    arr: "03:10",
-    dur: "7h 15m",
-    bag: "20 kg",
-    price: 36900,
-    refundable: false,
-  },
-  {
-    airline: "Air Arabia",
-    code: "G9 518",
-    dep: "04:20",
-    arr: "11:05",
-    dur: "10h 45m",
-    bag: "20 kg",
-    price: 33400,
-    refundable: false,
-  },
-];
-
 type Passenger = {
   type: "adult" | "child";
   title: string;
   firstName: string;
   lastName: string;
+  gender: "Male" | "Female";
   dateOfBirth: string;
   nationality: string;
   passportNumber: string;
   passportExpiry: string;
+  passportIssuingCountry: string;
 };
 
 type BookingDetails = {
@@ -99,8 +52,26 @@ type BookingDetails = {
   contact: {
     email: string;
     phone: string;
+    phoneCountryCode: string;
+    countryCode: string;
+    cityName?: string;
   };
   savedAt: string;
+};
+
+type BookingCreationResponse = {
+  id: string;
+  bookingReference: string;
+  supplierBookingReference?: string | null;
+  status: string;
+  paymentStatus: string;
+  totalAmount: number | string;
+  currency: string;
+  wallet?: {
+    status?: string;
+  };
+  walletReservationStatus?: string;
+  supplierResponse?: unknown;
 };
 
 function FlightReview() {
@@ -118,9 +89,14 @@ function FlightReview() {
   } = Route.useSearch();
 
   const [bookingDetails, setBookingDetails] = useState<BookingDetails | null>(null);
-
   const [message, setMessage] = useState("");
+  const [repriceResult, setRepriceResult] = useState<FareRevalidationResponse | null>(null);
+  const [isRepricing, setIsRepricing] = useState(false);
+  const [showProfileRequiredDialog, setShowProfileRequiredDialog] = useState(false);
+  const [isBooking, setIsBooking] = useState(false);
+  const [flightSelection, setFlightSelection] = useState<StoredFlightSelection | null>(null);
 
+  // Load passenger details saved by the Passenger page.
   useEffect(() => {
     const stored = sessionStorage.getItem("tripflyer_booking_details");
 
@@ -130,13 +106,51 @@ function FlightReview() {
       } catch {
         setBookingDetails(null);
       }
+    } else {
+      setBookingDetails(null);
     }
   }, []);
 
-  const selectedFlight = flights.find((item) => item.code === flight);
+  // Load the selected flight and any previously saved RePrice response.
+  useEffect(() => {
+    const selection = getFlightSelection();
+
+    if (selection && selection.offer.offerId === flight) {
+      setFlightSelection(selection);
+      setRepriceResult(selection.reprice ?? null);
+    } else {
+      setFlightSelection(null);
+      setRepriceResult(null);
+    }
+  }, [flight]);
+
+  const offer = flightSelection?.offer;
+
+  const outboundSegments = offer?.outbound.segments ?? [];
+  const outboundFirst = outboundSegments[0];
+  const outboundLast = outboundSegments[outboundSegments.length - 1];
+  const displayedFare = repriceResult?.fare ?? offer?.fare;
+
+  const selectedFlight = offer
+    ? {
+        airline: offer.airline.name,
+        code: offer.airline.code,
+        price: displayedFare?.total ?? offer.fare.total,
+        refundable: offer.refundable,
+        dep: outboundFirst?.departure.match(/\d{2}:\d{2}/)?.[0] ?? "—",
+        arr: outboundLast?.arrival.match(/\d{2}:\d{2}/)?.[0] ?? "—",
+        dur: offer.outbound.duration || "Duration unavailable",
+        bag: offer.baggage.checked,
+      }
+    : undefined;
+
+  const totalFare = displayedFare?.total ?? 0;
+  const baseFare = displayedFare?.baseFare ?? 0;
+  const taxes = displayedFare?.taxes ?? 0;
+  const ait = displayedFare?.ait ?? 0;
+  const currency = displayedFare?.currency ?? "BDT";
 
   const passengerCount = adults + children;
-  const totalFare = selectedFlight ? selectedFlight.price * passengerCount : 0;
 
   const formatPrice = (amount: number) => `৳${amount.toLocaleString("en-BD")}`;
 
@@ -182,15 +196,131 @@ function FlightReview() {
     );
   }
 
-  const handleContinue = () => {
-    if (!bookingDetails || !selectedFlight) {
+  const handleContinue = async () => {
+    if (!bookingDetails || !selectedFlight || !flightSelection) {
       setMessage("Passenger or flight details are missing.");
       return;
     }
 
-    void navigate({
-      to: "/agent/flights/confirmation",
-    });
+    // Stage 1: Revalidate the supplier fare.
+    if (!repriceResult) {
+      const providerReferences = flightSelection.offer.providerReferences;
+
+      if (
+        !providerReferences?.uniqueTransID ||
+        !providerReferences.itemCodeRef ||
+        !providerReferences.segmentCodeRefs?.length
+      ) {
+        setMessage(
+          "The selected flight is missing supplier references. Please search and select it again.",
+        );
+        return;
+      }
+
+      setIsRepricing(true);
+      setMessage("");
+
+      try {
+        const result = await apiRequest<FareRevalidationResponse>("/flights/revalidate", {
+          method: "POST",
+          body: {
+            searchId: flightSelection.searchId,
+            offerId: flightSelection.offer.offerId,
+            providerReferences: {
+              uniqueTransID: providerReferences.uniqueTransID,
+              itemCodeRef: providerReferences.itemCodeRef,
+              segmentCodeRefs: providerReferences.segmentCodeRefs,
+            },
+          },
+        });
+
+        if (!result.available || !result.bookable) {
+          setMessage("This flight is no longer available for booking. Please search again.");
+          return;
+        }
+
+        saveFareRevalidation(result);
+        setRepriceResult(result);
+
+        setFlightSelection((current) =>
+          current
+            ? {
+                ...current,
+                reprice: result,
+              }
+            : current,
+        );
+
+        setMessage(
+          result.priceChanged
+            ? "The airline has updated the fare. Review the new total, then confirm to create your booking."
+            : "The supplier fare is verified. Confirm below to create your booking.",
+        );
+
+        return;
+      } catch (error) {
+        setMessage(
+          error instanceof Error
+            ? error.message
+            : "Could not verify the flight fare. Please try again.",
+        );
+        return;
+      } finally {
+        setIsRepricing(false);
+      }
+    }
+
+    // Stage 2: The agent explicitly confirms the latest supplier fare.
+    if (!repriceResult.available || !repriceResult.bookable) {
+      setMessage("This flight is no longer available. Please search again.");
+      return;
+    }
+
+    setIsBooking(true);
+    setMessage("");
+
+    try {
+      const result = await apiRequest<BookingCreationResponse>("/flights/book", {
+        method: "POST",
+        body: {
+          searchId: flightSelection.searchId,
+          offerId: flightSelection.offer.offerId,
+          acceptedFare: repriceResult.fare.total,
+          acceptedCurrency: repriceResult.fare.currency,
+
+          passengers: bookingDetails.passengers.map((passenger) => ({
+            type: passenger.type === "adult" ? "ADULT" : "CHILD",
+            title: passenger.title.toUpperCase(),
+            firstName: passenger.firstName.trim(),
+            lastName: passenger.lastName.trim(),
+            gender: passenger.gender,
+            dateOfBirth: passenger.dateOfBirth,
+            nationality: passenger.nationality.toUpperCase(),
+            passportNumber: passenger.passportNumber.trim(),
+            passportExpiryDate: passenger.passportExpiry,
+            passportIssuingCountry: passenger.passportIssuingCountry.toUpperCase(),
+          })),
+
+          email: bookingDetails.contact.email,
+          phone: bookingDetails.contact.phone,
+          phoneCountryCode: bookingDetails.contact.phoneCountryCode,
+          countryCode: bookingDetails.contact.countryCode.toUpperCase(),
+          cityName: bookingDetails.contact.cityName ?? "",
+        },
+      });
+
+      sessionStorage.setItem("tripflyer_booking_result", JSON.stringify(result));
+
+      await navigate({
+        to: "/agent/flights/confirmation",
+      });
+    } catch (error) {
+      setMessage(
+        error instanceof Error ? error.message : "Booking could not be created. Please try again.",
+      );
+    } finally {
+      setIsBooking(false);
+    }
   };
 
   return (
@@ -200,7 +330,6 @@ function FlightReview() {
         title="Review & Checkout"
         description="Review all flight and passenger details before proceeding."
       />
-
       {/* Progress */}
       <div className="mb-6 grid grid-cols-5 gap-2">
         {["Search", "Flight Selection", "Passengers", "Review", "Confirmation"].map(
@@ -231,7 +360,6 @@ function FlightReview() {
           },
         )}
       </div>
-
       {/* Flight summary */}
       <Card className="mb-6 overflow-hidden p-0">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/30 px-5 py-4">
@@ -285,7 +413,6 @@ function FlightReview() {
           <span>{selectedFlight.refundable ? "Refundable" : "Non-refundable"}</span>
         </div>
       </Card>
-
       {/* Passenger details */}
       <Card className="mb-6 p-5">
         <div className="mb-5 flex items-center gap-3">
@@ -329,12 +456,20 @@ function FlightReview() {
                   <p className="font-medium">{passenger.dateOfBirth}</p>
                 </div>
                 <div>
+                  <p className="text-xs text-muted-foreground">Gender</p>
+                  <p className="font-medium">{passenger.gender}</p>
+                </div>
+                <div>
                   <p className="text-xs text-muted-foreground">Nationality</p>
                   <p className="font-medium">{passenger.nationality}</p>
                 </div>
                 <div>
                   <p className="text-xs text-muted-foreground">Passport number</p>
                   <p className="font-medium">{passenger.passportNumber}</p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground">Passport issuing country</p>
+                  <p className="font-medium">{passenger.passportIssuingCountry}</p>
                 </div>
                 <div>
                   <p className="text-xs text-muted-foreground">Passport expiry</p>
@@ -345,7 +480,6 @@ function FlightReview() {
           ))}
         </div>
       </Card>
-
       {/* Contact information */}
       <Card className="mb-6 p-5">
         <div className="mb-4 flex items-center gap-3">
@@ -376,46 +510,13 @@ function FlightReview() {
           </div>
         </div>
       </Card>
-
       {/* Fare breakdown */}
       <Card className="mb-6 p-5">
-        <div className="mb-4 flex items-center gap-3">
-          <div className="rounded-xl bg-primary/10 p-2.5">
-            <FileText className="size-5 text-primary" />
-          </div>
-          <div>
-            <h2 className="font-display text-lg font-bold">Fare breakdown</h2>
-            <p className="text-xs text-muted-foreground">Indicative sample pricing only</p>
-          </div>
-        </div>
-
-        <div className="space-y-3 text-sm">
-          <div className="flex justify-between gap-3">
-            <span className="text-muted-foreground">Sample fare per passenger</span>
-            <span className="font-medium">{formatPrice(selectedFlight.price)}</span>
-          </div>
-
-          <div className="flex justify-between gap-3">
-            <span className="text-muted-foreground">Passengers ({passengerCount})</span>
-            <span className="font-medium">× {passengerCount}</span>
-          </div>
-
-          <div className="border-t border-border pt-3">
-            <div className="flex items-center justify-between gap-3">
-              <span className="font-semibold">Estimated total</span>
-              <span className="font-display text-2xl font-bold text-primary">
-                {formatPrice(totalFare)}
-              </span>
-            </div>
-          </div>
-        </div>
-
         <p className="mt-4 text-xs leading-relaxed text-muted-foreground">
-          This is a demonstration calculation using the same sample rate for each passenger. Actual
-          adult and child fares, taxes and fees will come from the supplier API when integrated.
+          The amount displayed is the latest fare returned by the supplier during fare revalidation.
+          The booking request will use this verified amount.
         </p>
       </Card>
-
       {/* Booking notice */}
       <div className="mb-6 flex gap-3 rounded-xl border border-border bg-muted/30 p-4">
         <ShieldCheck className="mt-0.5 size-5 shrink-0 text-primary" />
@@ -427,28 +528,131 @@ function FlightReview() {
           </p>
         </div>
       </div>
-
       {message && (
         <div className="mb-5 flex gap-3 rounded-xl bg-warning/10 p-4 text-sm">
           <AlertCircle className="size-5 shrink-0 text-warning" />
           <p>{message}</p>
         </div>
       )}
+      {repriceResult?.priceChanged && (
+        <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+          <div className="flex items-start gap-2">
+            <AlertCircle className="mt-0.5 size-5 shrink-0" />
 
+            <div>
+              <p className="font-semibold">Updated flight fare</p>
+
+              <p className="mt-1">
+                The airline returned a different fare from the original search. Please review the
+                updated amount before continuing.
+              </p>
+
+              <p className="mt-2 font-semibold">
+                New total: {formatPrice(repriceResult.fare.total)}
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
       <div className="flex flex-col-reverse items-stretch justify-between gap-3 sm:flex-row sm:items-center">
         <p className="text-xs text-muted-foreground">
-          No booking or wallet charge will occur at this stage.
+          The booking will be submitted to the supplier only after you confirm the verified fare.
         </p>
 
         <button
           type="button"
           onClick={handleContinue}
-          className="flex h-12 items-center justify-center gap-2 rounded-xl bg-primary px-6 text-sm font-semibold text-primary-foreground shadow-sm transition hover:bg-primary-dark"
+          disabled={isRepricing || isBooking}
+          className="flex h-12 items-center justify-center gap-2 rounded-xl bg-primary px-6 text-sm font-semibold text-primary-foreground shadow-sm transition hover:bg-primary-dark disabled:cursor-not-allowed disabled:opacity-60"
         >
-          Continue to Booking
+          {isRepricing
+            ? "Checking supplier fare..."
+            : isBooking
+              ? "Creating booking..."
+              : repriceResult
+                ? repriceResult.priceChanged
+                  ? "Accept updated fare & create booking"
+                  : "Confirm fare & create booking"
+                : "Check current supplier fare"}
+
           <CheckCircle2 className="size-4" />
         </button>
       </div>
+
+      {showProfileRequiredDialog && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          role="presentation"
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-2xl"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="profile-required-title"
+            aria-describedby="profile-required-description"
+          >
+            <div className="mb-4 flex size-12 items-center justify-center rounded-full bg-orange-100 text-orange-600">
+              <AlertCircle className="size-6" />
+            </div>
+
+            <h2 id="profile-required-title" className="text-lg font-bold text-foreground">
+              Complete your agent profile
+            </h2>
+
+            <p
+              id="profile-required-description"
+              className="mt-2 text-sm leading-6 text-muted-foreground"
+            >
+              Your profile is incomplete. Please complete your business information and upload all
+              required documents before booking flights.
+            </p>
+
+            <div className="mt-5 space-y-3 rounded-xl bg-muted/50 p-4 text-sm">
+              <div className="flex items-start gap-3">
+                <UserRound className="mt-0.5 size-4 shrink-0 text-primary" />
+                <div>
+                  <p className="font-semibold text-foreground">Business profile</p>
+                  <p className="text-muted-foreground">
+                    Make sure your business and owner information is complete.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-3">
+                <FileText className="mt-0.5 size-4 shrink-0 text-primary" />
+                <div>
+                  <p className="font-semibold text-foreground">Required documents</p>
+                  <p className="text-muted-foreground">
+                    Upload your NID, TIN certificate, Civil Aviation certificate, Trade License, and
+                    Owner Picture.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row">
+              <button
+                type="button"
+                onClick={() => setShowProfileRequiredDialog(false)}
+                className="h-11 flex-1 rounded-xl border border-border px-4 text-sm font-semibold text-foreground hover:bg-muted"
+              >
+                Cancel
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowProfileRequiredDialog(false);
+                  navigate({ to: "/agent/profile" });
+                }}
+                className="h-11 flex-1 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary-dark"
+              >
+                Complete Profile
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }

@@ -1,5 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
+import { getFlightSelection } from "@/lib/flights/selection-storage";
+import type { StoredFlightSelection } from "@/lib/flights/types";
 import { z } from "zod";
 import { Plane, UserRound, FileText, Mail, Phone, CheckCircle2, CalendarDays } from "lucide-react";
 import { PageHeader, Card } from "@/components/panel";
@@ -13,6 +15,7 @@ const searchSchema = z.object({
   returnDate: z.string().optional(),
   adults: z.coerce.number().int().min(1).optional(),
   children: z.coerce.number().int().min(0).optional(),
+  childrenAges: z.array(z.coerce.number().int().min(2).max(11)).optional(),
   cabin: z.string().optional(),
 });
 
@@ -26,10 +29,12 @@ type Passenger = {
   title: string;
   firstName: string;
   lastName: string;
+  gender: "Male" | "Female";
   dateOfBirth: string;
   nationality: string;
   passportNumber: string;
   passportExpiry: string;
+  passportIssuingCountry: string;
 };
 
 const createPassenger = (type: "adult" | "child"): Passenger => ({
@@ -37,64 +42,15 @@ const createPassenger = (type: "adult" | "child"): Passenger => ({
   title: type === "adult" ? "Mr" : "Master",
   firstName: "",
   lastName: "",
+  gender: type === "adult" ? "Male" : "Male",
   dateOfBirth: "",
-  nationality: "Bangladeshi",
+  nationality: "BD",
   passportNumber: "",
   passportExpiry: "",
+  passportIssuingCountry: "BD",
 });
 
-const flights = [
-  {
-    airline: "Biman Bangladesh",
-    code: "BG 347",
-    dep: "08:15",
-    arr: "11:40",
-    dur: "7h 25m",
-    bag: "35 kg",
-    price: 42500,
-    refundable: true,
-  },
-  {
-    airline: "US-Bangla Airlines",
-    code: "BS 341",
-    dep: "19:30",
-    arr: "22:50",
-    dur: "7h 20m",
-    bag: "30 kg",
-    price: 39800,
-    refundable: false,
-  },
-  {
-    airline: "Emirates",
-    code: "EK 583",
-    dep: "10:05",
-    arr: "13:25",
-    dur: "7h 20m",
-    bag: "30 kg",
-    price: 51200,
-    refundable: true,
-  },
-  {
-    airline: "flydubai",
-    code: "FZ 502",
-    dep: "23:55",
-    arr: "03:10",
-    dur: "7h 15m",
-    bag: "20 kg",
-    price: 36900,
-    refundable: false,
-  },
-  {
-    airline: "Air Arabia",
-    code: "G9 518",
-    dep: "04:20",
-    arr: "11:05",
-    dur: "10h 45m",
-    bag: "20 kg",
-    price: 33400,
-    refundable: false,
-  },
-];
+// const flights = [];
 
 function PassengerDetails() {
   const navigate = useNavigate();
@@ -110,7 +66,38 @@ function PassengerDetails() {
     cabin = "Economy",
   } = Route.useSearch();
 
-  const selectedFlight = flights.find((item) => item.code === flightCode);
+  // const selectedFlight = flights.find((item) => item.code === flightCode);
+  // new
+  const [flightSelection, setFlightSelection] = useState<StoredFlightSelection | null>(null);
+
+  useEffect(() => {
+    const selection = getFlightSelection();
+
+    if (selection && selection.offer.offerId === flightCode) {
+      setFlightSelection(selection);
+    } else {
+      setFlightSelection(null);
+    }
+  }, [flightCode]);
+
+  const offer = flightSelection?.offer;
+  const outboundFirst = offer?.outbound.segments[0];
+  const outboundLast = offer?.outbound.segments[(offer?.outbound.segments.length ?? 1) - 1];
+
+  const selectedFlight = offer
+    ? {
+        offerId: offer.offerId,
+        airline: offer.airline.name,
+        code: `${offer.airline.code} ${outboundFirst?.flightNumber ?? ""}`,
+        dep: outboundFirst?.departure.match(/\d{2}:\d{2}/)?.[0] ?? "",
+        arr: outboundLast?.arrival.match(/\d{2}:\d{2}/)?.[0] ?? "",
+        dur: offer.outbound.duration,
+        bag: offer.baggage.checked,
+        price: offer.fare.total,
+        refundable: offer.refundable,
+      }
+    : undefined;
+  // end
 
   const [passengers, setPassengers] = useState<Passenger[]>(() => [
     ...Array.from({ length: adults }, () => createPassenger("adult")),
@@ -120,6 +107,9 @@ function PassengerDetails() {
   const [contact, setContact] = useState({
     email: "",
     phone: "",
+    phoneCountryCode: "+880",
+    countryCode: "BD",
+    cityName: "",
   });
 
   const [message, setMessage] = useState("");
@@ -133,7 +123,10 @@ function PassengerDetails() {
     setMessage("");
   };
 
-  const updateContact = (field: "email" | "phone", value: string) => {
+  const updateContact = (
+    field: "email" | "phone" | "phoneCountryCode" | "countryCode" | "cityName",
+    value: string,
+  ) => {
     setContact((current) => ({
       ...current,
       [field]: value,
@@ -142,39 +135,36 @@ function PassengerDetails() {
   };
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
-  event.preventDefault();
+    event.preventDefault();
 
-  if (!selectedFlight) {
-    setMessage("Please select a flight before continuing.");
-    return;
-  }
+    if (!selectedFlight) {
+      setMessage("Please select a flight before continuing.");
+      return;
+    }
 
-  const bookingDetails = {
-    passengers,
-    contact,
-    savedAt: new Date().toISOString(),
+    const bookingDetails = {
+      passengers,
+      contact,
+      savedAt: new Date().toISOString(),
+    };
+
+    sessionStorage.setItem("tripflyer_booking_details", JSON.stringify(bookingDetails));
+
+    void navigate({
+      to: "/agent/flights/review",
+      search: {
+        from,
+        to,
+        flight: selectedFlight.offerId,
+        tripType,
+        departure,
+        returnDate,
+        adults,
+        children,
+        cabin,
+      },
+    });
   };
-
-  sessionStorage.setItem(
-    "tripflyer_booking_details",
-    JSON.stringify(bookingDetails),
-  );
-
-  void navigate({
-    to: "/agent/flights/review",
-    search: {
-      from,
-      to,
-      flight: selectedFlight.code,
-      tripType,
-      departure,
-      returnDate,
-      adults,
-      children,
-      cabin,
-    },
-  });
-};
 
   if (!selectedFlight) {
     return (
@@ -279,6 +269,20 @@ function PassengerDetails() {
                   className="field h-12 w-full"
                 />
               </label>
+              <label className="block text-sm">
+                <span className="mb-2 block font-medium">
+                  Gender <span className="text-destructive">*</span>
+                </span>
+                <select
+                  required
+                  value={passenger.gender}
+                  onChange={(e) => updatePassenger(index, "gender", e.target.value)}
+                  className="field h-12 w-full"
+                >
+                  <option value="Male">Male</option>
+                  <option value="Female">Female</option>
+                </select>
+              </label>
 
               <label className="block text-sm">
                 <span className="mb-2 block font-medium">
@@ -297,15 +301,22 @@ function PassengerDetails() {
 
               <label className="block text-sm">
                 <span className="mb-2 block font-medium">
-                  Nationality <span className="text-destructive">*</span>
+                  Nationality (country code) <span className="text-destructive">*</span>
                 </span>
                 <input
                   required
+                  maxLength={2}
+                  minLength={2}
                   value={passenger.nationality}
-                  onChange={(e) => updatePassenger(index, "nationality", e.target.value)}
-                  placeholder="Enter nationality"
-                  className="field h-12 w-full"
+                  onChange={(e) =>
+                    updatePassenger(index, "nationality", e.target.value.toUpperCase())
+                  }
+                  placeholder="BD"
+                  className="field h-12 w-full uppercase"
                 />
+                <span className="mt-1 block text-xs text-muted-foreground">
+                  Use a two-letter country code, e.g. BD, US, GB.
+                </span>
               </label>
             </div>
           </div>
@@ -340,6 +351,22 @@ function PassengerDetails() {
                   value={passenger.passportExpiry}
                   onChange={(e) => updatePassenger(index, "passportExpiry", e.target.value)}
                   className="field h-12 w-full"
+                />
+              </label>
+              <label className="block text-sm">
+                <span className="mb-2 block font-medium">
+                  Passport issuing country <span className="text-destructive">*</span>
+                </span>
+                <input
+                  required
+                  maxLength={2}
+                  minLength={2}
+                  value={passenger.passportIssuingCountry}
+                  onChange={(e) =>
+                    updatePassenger(index, "passportIssuingCountry", e.target.value.toUpperCase())
+                  }
+                  placeholder="BD"
+                  className="field h-12 w-full uppercase"
                 />
               </label>
             </div>
@@ -517,14 +544,48 @@ function PassengerDetails() {
             <label className="block text-sm">
               <span className="mb-2 flex items-center gap-2 font-medium">
                 <Phone className="size-4 text-muted-foreground" />
-                Contact phone <span className="text-destructive">*</span>
+                Phone number <span className="text-destructive">*</span>
+              </span>
+              <div className="flex gap-2">
+                <input
+                  required
+                  value={contact.phoneCountryCode}
+                  onChange={(e) => updateContact("phoneCountryCode", e.target.value)}
+                  placeholder="+880"
+                  className="field h-12 w-24"
+                />
+                <input
+                  required
+                  type="tel"
+                  value={contact.phone}
+                  onChange={(e) => updateContact("phone", e.target.value)}
+                  placeholder="1XXXXXXXXX"
+                  className="field h-12 min-w-0 flex-1"
+                />
+              </div>
+            </label>
+
+            <label className="block text-sm">
+              <span className="mb-2 block font-medium">
+                Contact country code <span className="text-destructive">*</span>
               </span>
               <input
                 required
-                type="tel"
-                value={contact.phone}
-                onChange={(e) => updateContact("phone", e.target.value)}
-                placeholder="+8801XXXXXXXXX"
+                maxLength={2}
+                minLength={2}
+                value={contact.countryCode}
+                onChange={(e) => updateContact("countryCode", e.target.value.toUpperCase())}
+                placeholder="BD"
+                className="field h-12 w-full uppercase"
+              />
+            </label>
+
+            <label className="block text-sm">
+              <span className="mb-2 block font-medium">City</span>
+              <input
+                value={contact.cityName}
+                onChange={(e) => updateContact("cityName", e.target.value)}
+                placeholder="Dhaka"
                 className="field h-12 w-full"
               />
             </label>
