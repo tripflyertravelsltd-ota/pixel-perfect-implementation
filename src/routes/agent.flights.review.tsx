@@ -73,6 +73,18 @@ type BookingCreationResponse = {
   walletReservationStatus?: string;
   supplierResponse?: unknown;
 };
+const BOOKING_ATTEMPT_KEY = "tripflyer_booking_attempt_key";
+
+function getBookingAttemptKey(): string {
+  let key = sessionStorage.getItem(BOOKING_ATTEMPT_KEY);
+
+  if (!key) {
+    key = crypto.randomUUID();
+    sessionStorage.setItem(BOOKING_ATTEMPT_KEY, key);
+  }
+
+  return key;
+}
 
 function FlightReview() {
   const navigate = useNavigate();
@@ -283,6 +295,7 @@ function FlightReview() {
       const result = await apiRequest<BookingCreationResponse>("/flights/book", {
         method: "POST",
         body: {
+          bookingAttemptKey: getBookingAttemptKey(),
           searchId: flightSelection.searchId,
           offerId: flightSelection.offer.offerId,
           acceptedFare: repriceResult.fare.total,
@@ -315,9 +328,17 @@ function FlightReview() {
         to: "/agent/flights/confirmation",
       });
     } catch (error) {
-      setMessage(
-        error instanceof Error ? error.message : "Booking could not be created. Please try again.",
+      sessionStorage.setItem(
+        "tripflyer_booking_error",
+        JSON.stringify({
+          message:
+            error instanceof Error ? error.message : "We could not confirm the booking result.",
+        }),
       );
+
+      await navigate({
+        to: "/agent/flights/error",
+      });
     } finally {
       setIsBooking(false);
     }

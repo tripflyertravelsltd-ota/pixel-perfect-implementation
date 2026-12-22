@@ -257,11 +257,11 @@ function BookingConfirmation() {
       <div className="flex flex-col gap-3 sm:flex-row">
         <button
           type="button"
-          onClick={() => window.location.href = "/agent"}
+          onClick={() => navigate({ to: "/agent/bookings" })}
           className="flex h-11 items-center justify-center gap-2 rounded-xl bg-primary px-5 text-sm font-semibold text-primary-foreground hover:bg-primary-dark"
         >
           <UserRound className="size-4" />
-          Go to Dashboard
+          View My Bookings
         </button>
       </div>
     </>

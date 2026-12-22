@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Card, PageHeader, PanelShell, PendingIntegration } from "@/components/panel";
+import { bookingsApi } from "@/lib/api/bookings";
 import { isApiConfigured } from "@/lib/api/client";
 import { walletApi } from "@/lib/api/wallet";
 import { apiRequest } from "@/lib/api/client";
@@ -39,6 +40,22 @@ function Overview() {
     enabled: on,
     retry: false,
   });
+
+  const bookingSummary = useQuery({
+    queryKey: ["admin", "bookings", "summary"],
+    queryFn: ({ signal }) => bookingsApi.getAdminBookingSummary(signal),
+    enabled: on,
+    retry: false,
+  });
+
+  const bookingCount = (value?: number) =>
+    !on
+      ? "—"
+      : bookingSummary.isPending
+        ? "…"
+        : bookingSummary.isError
+          ? "Error"
+          : String(value ?? 0);
 
   const live = (q: typeof topups) =>
     !on
@@ -137,10 +154,115 @@ function Overview() {
           to="/admin/agent-verification"
         />
       </div>
-      <div className="mt-6">
-        <PendingIntegration title="Booking counts and statuses">
-          Booking APIs aren't connected yet.
-        </PendingIntegration>
+      <div className="mt-8">
+        <h2 className="mb-4 font-display text-lg font-semibold">Booking & Ticketing Operations</h2>
+
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+          <Link
+            to="/admin/bookings"
+            search={{
+              status: "",
+              statuses: "BOOKING_PENDING,BOOKED,PAYMENT_PENDING",
+              paymentStatus: "",
+              ticketStatus: "",
+              ticketFailureFollowedUp: "",
+              issuedToday: "",
+            }}
+          >
+            <Card className="h-full hover:bg-muted">
+              <div className="eyebrow text-[10px]">New Bookings</div>
+              <div className="mt-2 font-display text-3xl font-bold">
+                {bookingCount(bookingSummary.data?.newBookings)}
+              </div>
+              <div className="text-xs text-muted-foreground">All unprocessed bookings</div>
+            </Card>
+          </Link>
+
+          <Link
+            to="/admin/bookings"
+            search={{
+              status: "TICKETING_PENDING",
+              statuses: "",
+              paymentStatus: "SUCCESS",
+              ticketStatus: "",
+              ticketFailureFollowedUp: "",
+              issuedToday: "",
+            }}
+          >
+            <Card className="h-full hover:bg-muted">
+              <div className="eyebrow text-[10px]">Payment Approved</div>
+              <div className="mt-2 font-display text-3xl font-bold">
+                {bookingCount(bookingSummary.data?.paymentApproved)}
+              </div>
+              <div className="text-xs text-muted-foreground">Ready for ticket issuance</div>
+            </Card>
+          </Link>
+          <Link
+            to="/admin/bookings"
+            search={{
+              status: "",
+              statuses: "",
+              paymentStatus: "",
+              ticketStatus: "ISSUED",
+              ticketFailureFollowedUp: "",
+              issuedToday: "true",
+            }}
+          >
+            <Card className="h-full hover:bg-muted">
+              <div className="eyebrow text-[10px]">Ticket Issued Today</div>
+              <div className="mt-2 font-display text-3xl font-bold">
+                {bookingCount(bookingSummary.data?.ticketIssuedToday)}
+              </div>
+              <div className="text-xs text-muted-foreground">Successfully issued today</div>
+            </Card>
+          </Link>
+
+          <Link
+            to="/admin/bookings"
+            search={{
+              status: "",
+              statuses: "",
+              paymentStatus: "",
+              ticketStatus: "FAILED",
+              ticketFailureFollowedUp: "",
+              issuedToday: "",
+            }}
+          >
+            <Card className="h-full hover:bg-muted">
+              <div className="eyebrow text-[10px]">Ticket Failed</div>
+              <div className="mt-2 font-display text-3xl font-bold">
+                {bookingCount(bookingSummary.data?.ticketFailed)}
+              </div>
+              <div className="text-xs text-muted-foreground">Bookings with  failures</div>
+            </Card>
+          </Link>
+
+          <Link
+            to="/admin/bookings"
+            search={{
+              status: "",
+              statuses: "",
+              paymentStatus: "",
+              ticketStatus: "FAILED",
+              ticketFailureFollowedUp: "false",
+              issuedToday: "",
+            }}
+          >
+            <Card className="h-full hover:bg-muted">
+              <div className="eyebrow text-[10px]">Unresolved  Failures</div>
+              <div className="mt-2 font-display text-3xl font-bold">
+                {bookingCount(bookingSummary.data?.unresolvedTicketFailures)}
+              </div>
+              <div className="text-xs text-muted-foreground">Require admin follow-up</div>
+            </Card>
+          </Link>
+        </div>
+
+        {bookingSummary.isError && (
+          <p className="mt-3 text-sm text-destructive">
+            Could not load booking summary. Please try refreshing.
+          </p>
+        )}
       </div>
     </>
   );
@@ -159,7 +281,8 @@ function Metric({
     | "/admin/wallet-top-ups"
     | "/admin/wallet-transactions"
     | "/admin/agents"
-    | "/admin/agent-verification";
+    | "/admin/agent-verification"
+    | "/admin/bookings";
 }) {
   return (
     <Link to={to}>
@@ -171,3 +294,4 @@ function Metric({
     </Link>
   );
 }
+

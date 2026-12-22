@@ -29,8 +29,10 @@ import { Route as AgentSettingsRouteImport } from './routes/agent.settings'
 import { Route as AgentSignInRouteImport } from './routes/agent.sign-in'
 import { Route as AdminAgentsIndexRouteImport } from './routes/admin.agents.index'
 import { Route as AdminAgentsAgentIdRouteImport } from './routes/admin.agents.$agentId'
+import { Route as AdminBookingsBookingIdRouteImport } from './routes/admin.bookings_.$bookingId'
 import { Route as AgentFlightsIndexRouteImport } from './routes/agent.flights.index'
 import { Route as AgentFlightsConfirmationRouteImport } from './routes/agent.flights.confirmation'
+import { Route as AgentFlightsErrorRouteImport } from './routes/agent.flights.error'
 import { Route as AgentFlightsPassengersRouteImport } from './routes/agent.flights.passengers'
 import { Route as AgentFlightsResultsRouteImport } from './routes/agent.flights.results'
 import { Route as AgentFlightsReviewRouteImport } from './routes/agent.flights.review'
@@ -138,6 +140,11 @@ const AdminAgentsAgentIdRoute = AdminAgentsAgentIdRouteImport.update({
   path: '/admin/agents/$agentId',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AdminBookingsBookingIdRoute = AdminBookingsBookingIdRouteImport.update({
+  id: '/admin/bookings_/$bookingId',
+  path: '/admin/bookings/$bookingId',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AgentFlightsIndexRoute = AgentFlightsIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -149,6 +156,11 @@ const AgentFlightsConfirmationRoute =
     path: '/confirmation',
     getParentRoute: () => AgentFlightsRoute,
   } as any)
+const AgentFlightsErrorRoute = AgentFlightsErrorRouteImport.update({
+  id: '/error',
+  path: '/error',
+  getParentRoute: () => AgentFlightsRoute,
+} as any)
 const AgentFlightsPassengersRoute = AgentFlightsPassengersRouteImport.update({
   id: '/passengers',
   path: '/passengers',
@@ -200,7 +212,9 @@ export interface FileRoutesByFullPath {
   '/agent/settings': typeof AgentSettingsRoute
   '/agent/sign-in': typeof AgentSignInRoute
   '/admin/agents/$agentId': typeof AdminAgentsAgentIdRoute
+  '/admin/bookings/$bookingId': typeof AdminBookingsBookingIdRoute
   '/agent/flights/confirmation': typeof AgentFlightsConfirmationRoute
+  '/agent/flights/error': typeof AgentFlightsErrorRoute
   '/agent/flights/passengers': typeof AgentFlightsPassengersRoute
   '/agent/flights/results': typeof AgentFlightsResultsRoute
   '/agent/flights/review': typeof AgentFlightsReviewRoute
@@ -229,7 +243,9 @@ export interface FileRoutesByTo {
   '/agent/settings': typeof AgentSettingsRoute
   '/agent/sign-in': typeof AgentSignInRoute
   '/admin/agents/$agentId': typeof AdminAgentsAgentIdRoute
+  '/admin/bookings/$bookingId': typeof AdminBookingsBookingIdRoute
   '/agent/flights/confirmation': typeof AgentFlightsConfirmationRoute
+  '/agent/flights/error': typeof AgentFlightsErrorRoute
   '/agent/flights/passengers': typeof AgentFlightsPassengersRoute
   '/agent/flights/results': typeof AgentFlightsResultsRoute
   '/agent/flights/review': typeof AgentFlightsReviewRoute
@@ -260,7 +276,9 @@ export interface FileRoutesById {
   '/agent/settings': typeof AgentSettingsRoute
   '/agent/sign-in': typeof AgentSignInRoute
   '/admin/agents/$agentId': typeof AdminAgentsAgentIdRoute
+  '/admin/bookings_/$bookingId': typeof AdminBookingsBookingIdRoute
   '/agent/flights/confirmation': typeof AgentFlightsConfirmationRoute
+  '/agent/flights/error': typeof AgentFlightsErrorRoute
   '/agent/flights/passengers': typeof AgentFlightsPassengersRoute
   '/agent/flights/results': typeof AgentFlightsResultsRoute
   '/agent/flights/review': typeof AgentFlightsReviewRoute
@@ -292,7 +310,9 @@ export interface FileRouteTypes {
     | '/agent/settings'
     | '/agent/sign-in'
     | '/admin/agents/$agentId'
+    | '/admin/bookings/$bookingId'
     | '/agent/flights/confirmation'
+    | '/agent/flights/error'
     | '/agent/flights/passengers'
     | '/agent/flights/results'
     | '/agent/flights/review'
@@ -321,7 +341,9 @@ export interface FileRouteTypes {
     | '/agent/settings'
     | '/agent/sign-in'
     | '/admin/agents/$agentId'
+    | '/admin/bookings/$bookingId'
     | '/agent/flights/confirmation'
+    | '/agent/flights/error'
     | '/agent/flights/passengers'
     | '/agent/flights/results'
     | '/agent/flights/review'
@@ -351,7 +373,9 @@ export interface FileRouteTypes {
     | '/agent/settings'
     | '/agent/sign-in'
     | '/admin/agents/$agentId'
+    | '/admin/bookings_/$bookingId'
     | '/agent/flights/confirmation'
+    | '/agent/flights/error'
     | '/agent/flights/passengers'
     | '/agent/flights/results'
     | '/agent/flights/review'
@@ -382,6 +406,7 @@ export interface RootRouteChildren {
   AgentSettingsRoute: typeof AgentSettingsRoute
   AgentSignInRoute: typeof AgentSignInRoute
   AdminAgentsAgentIdRoute: typeof AdminAgentsAgentIdRoute
+  AdminBookingsBookingIdRoute: typeof AdminBookingsBookingIdRoute
   AgentWalletTopUpRoute: typeof AgentWalletTopUpRoute
   AgentWalletTransactionsRoute: typeof AgentWalletTransactionsRoute
   AdminAgentsIndexRoute: typeof AdminAgentsIndexRoute
@@ -530,6 +555,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminAgentsAgentIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/admin/bookings_/$bookingId': {
+      id: '/admin/bookings_/$bookingId'
+      path: '/admin/bookings/$bookingId'
+      fullPath: '/admin/bookings/$bookingId'
+      preLoaderRoute: typeof AdminBookingsBookingIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/agent/flights/': {
       id: '/agent/flights/'
       path: '/'
@@ -542,6 +574,13 @@ declare module '@tanstack/react-router' {
       path: '/confirmation'
       fullPath: '/agent/flights/confirmation'
       preLoaderRoute: typeof AgentFlightsConfirmationRouteImport
+      parentRoute: typeof AgentFlightsRoute
+    }
+    '/agent/flights/error': {
+      id: '/agent/flights/error'
+      path: '/error'
+      fullPath: '/agent/flights/error'
+      preLoaderRoute: typeof AgentFlightsErrorRouteImport
       parentRoute: typeof AgentFlightsRoute
     }
     '/agent/flights/passengers': {
@@ -591,6 +630,7 @@ declare module '@tanstack/react-router' {
 
 interface AgentFlightsRouteChildren {
   AgentFlightsConfirmationRoute: typeof AgentFlightsConfirmationRoute
+  AgentFlightsErrorRoute: typeof AgentFlightsErrorRoute
   AgentFlightsPassengersRoute: typeof AgentFlightsPassengersRoute
   AgentFlightsResultsRoute: typeof AgentFlightsResultsRoute
   AgentFlightsReviewRoute: typeof AgentFlightsReviewRoute
@@ -599,6 +639,7 @@ interface AgentFlightsRouteChildren {
 
 const AgentFlightsRouteChildren: AgentFlightsRouteChildren = {
   AgentFlightsConfirmationRoute: AgentFlightsConfirmationRoute,
+  AgentFlightsErrorRoute: AgentFlightsErrorRoute,
   AgentFlightsPassengersRoute: AgentFlightsPassengersRoute,
   AgentFlightsResultsRoute: AgentFlightsResultsRoute,
   AgentFlightsReviewRoute: AgentFlightsReviewRoute,
@@ -629,6 +670,7 @@ const rootRouteChildren: RootRouteChildren = {
   AgentSettingsRoute: AgentSettingsRoute,
   AgentSignInRoute: AgentSignInRoute,
   AdminAgentsAgentIdRoute: AdminAgentsAgentIdRoute,
+  AdminBookingsBookingIdRoute: AdminBookingsBookingIdRoute,
   AgentWalletTopUpRoute: AgentWalletTopUpRoute,
   AgentWalletTransactionsRoute: AgentWalletTransactionsRoute,
   AdminAgentsIndexRoute: AdminAgentsIndexRoute,
